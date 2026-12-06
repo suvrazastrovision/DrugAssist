@@ -10,7 +10,6 @@ import sys
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from scripts.build_bulk_index import index_paths  # noqa: E402
 from src.evaluation.bulk_benchmark import extrapolate  # noqa: E402
 from src.utils.config import bulk_paths, load_production_config, read_json, utcnow, write_json  # noqa: E402
 
@@ -31,7 +30,7 @@ def main():
     base = bulk_paths(config)
     sizing = read_json(base["workspace"] / "analysis/sizing_report.json")["sizing"]
     target = sizing["passages"]
-    reports = [read_json(index_paths(base, d)["build_state"].parent / "benchmark_report.json")
+    reports = [read_json(bulk_paths(config, d)["build_state"].parent / "benchmark_report.json")
                for d in args.index_dir]
 
     def project(metric):

@@ -68,8 +68,12 @@ class SearchService:
             raise ServiceUnavailable() from None
 
     @traced("retrieval")
-    def search(self, query, k=5):
-        """Return filtered label evidence with provenance and explicit no-match reasons."""
+    def search(self, query, k=5, rerank=False):
+        """Return filtered label evidence with provenance and explicit no-match reasons.
+
+        rerank is accepted for API compatibility with the full-corpus service; this service
+        always uses its configured method.
+        """
         parsed = self.parser.parse(query)
         filters = self.parser.filters(parsed)
         reason, hits = None, []

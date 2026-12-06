@@ -80,8 +80,18 @@ def bulk_workspace(config):
     return workspace
 
 
-def bulk_paths(config):
-    """Return absolute full-corpus index paths inside the bulk workspace."""
+def bulk_paths(config, index_dir=None):
+    """Return absolute full-corpus index paths inside the bulk workspace.
+
+    index_dir (e.g. "bench-10k") places every index file under that workspace folder instead
+    of the configured locations.
+    """
     workspace = bulk_workspace(config)
+    if index_dir:
+        root = workspace / index_dir
+        if not root.resolve().is_relative_to(workspace):
+            raise ValueError("Index folder must stay inside the bulk workspace")
+        return {"workspace": workspace, "chroma_dir": root / "chroma", "keyword_db": root / "keyword.sqlite3",
+                "embedding_cache": root / "embeddings.sqlite3", "build_state": root / "build_state.json"}
     names = ("chroma_dir", "keyword_db", "embedding_cache", "build_state")
     return {"workspace": workspace, **{name: workspace / config["bulk"][name] for name in names}}

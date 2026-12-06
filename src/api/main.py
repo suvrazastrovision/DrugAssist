@@ -1,5 +1,6 @@
 """DrugAssist: authenticated FDA retrieval and optional cited answer writing."""
 
+import os
 import sqlite3
 from contextlib import asynccontextmanager
 from threading import RLock
@@ -29,12 +30,22 @@ def get_service(request: Request):
         raise ServiceUnavailable() from None
 
 
+def default_search_factory():
+    """Return the full-corpus service factory when DRUGASSIST_CORPUS=bulk, else the 60-drug one."""
+    if os.getenv("DRUGASSIST_CORPUS", "").strip().lower() == "bulk":
+        from src.services.bulk_search_service import build_bulk_search_service
+
+        return build_bulk_search_service
+    return build_search_service
+
+
 def create_app(
-    service_factory=build_search_service,
+    service_factory=None,
     auth_factory=build_auth_service,
     answer_factory=build_answer_service,
 ):
     """Build the API with injectable search, authentication, and answer services."""
+    service_factory = service_factory or default_search_factory()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -104,7 +115,7 @@ def create_app(
     @app.post("/search", response_model=SearchResponse)
     def search(body: SearchRequest, request: Request, user: Annotated[dict, Depends(get_current_user)]):
         """Retrieve source passages for an authenticated user's query."""
-        return get_service(request).search(body.query, body.k)
+        return get_service(request).search(body.query, body.k, rerank=body.rerank)
 
     @app.post("/answer", response_model=AnswerResponse)
     def answer(body: AnswerRequest, request: Request, user: Annotated[dict, Depends(get_current_user)]):
@@ -114,7 +125,7 @@ def create_app(
             if request.app.state.answer is None:
                 request.app.state.answer = request.app.state.answer_factory(service)
             writer = request.app.state.answer
-        return writer.answer(body.query, body.k, body.audience)
+        return writer.answer(body.query, body.k, body.audience, rerank=body.rerank)
 
     return app
 

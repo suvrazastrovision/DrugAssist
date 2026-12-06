@@ -57,6 +57,33 @@ def select_labels(workspace, sample=None, limit=None):
     return report["snapshot_id"], grouped
 
 
+def iter_documents(workspace, grouped, snapshot_id, skip=frozenset()):
+    """Yield (row, normalized document) for selected label sets, replaying each source ZIP once.
+
+    Verifies every record against the sizing database's identity before normalizing it.
+    """
+    state = read_json(Path(workspace) / "download_state.json")
+    for source, rows in grouped.items():
+        wanted = {row["ordinal"]: row for row in rows if row["set_id"] not in skip}
+        if not wanted:
+            continue
+        body_sha256 = state[source]["sha256"]
+        for ordinal, record in enumerate(iter_results(Path(workspace) / "downloads" / source), 1):
+            row = wanted.pop(ordinal, None)
+            if row is None:
+                continue
+            if digest(record) != row["source_hash"] or record.get("set_id") != row["set_id"]:
+                raise ValueError(f"Selected record identity changed: {row['set_id']}")
+            yield row, normalize_record(
+                {"record": record, "kind": "fda_full", "provenance": {"body_sha256": body_sha256}},
+                snapshot_id,
+            )
+            if not wanted:
+                break
+        if wanted:
+            raise ValueError(f"{len(wanted)} selected records were not found in {source}")
+
+
 class BulkIndex:
     """SQLite passage store plus a Chroma vector collection for the full corpus."""
 
@@ -79,6 +106,9 @@ class BulkIndex:
             CREATE INDEX IF NOT EXISTS passages_set ON passages(set_id);
             CREATE TABLE IF NOT EXISTS labels_done (
                 set_id TEXT PRIMARY KEY, passages INTEGER NOT NULL, finished_at TEXT NOT NULL
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS documents (
+                document_id TEXT PRIMARY KEY, set_id TEXT NOT NULL, document TEXT NOT NULL
             ) WITHOUT ROWID;
         """)
         previous = self.db.execute("SELECT value FROM meta WHERE key='identity'").fetchone()
@@ -110,8 +140,8 @@ class BulkIndex:
         return int(self.db.execute("SELECT value FROM meta WHERE key='api_tokens'").fetchone()[0])
 
     def add(self, labels):
-        """Embed and store complete label sets: list of (set_id, chunks)."""
-        chunks = [chunk for _, items in labels for chunk in items]
+        """Embed and store complete label sets: list of (set_id, chunks, normalized document)."""
+        chunks = [chunk for _, items, _ in labels for chunk in items]
         before = getattr(self.embedder, "usage_tokens", 0)
         vectors = self.embedder.encode([c.embedding_text for c in chunks]) if chunks else []
         billed = getattr(self.embedder, "usage_tokens", 0) - before
@@ -129,8 +159,11 @@ class BulkIndex:
                 (c.chunk_id, c.set_id, c.section, c.identity, c.text, json.dumps(c.to_dict()))
                 for c in chunks
             ])
+            self.db.executemany("INSERT OR REPLACE INTO documents VALUES (?, ?, ?)", [
+                (document["document_id"], set_id, json.dumps(document)) for set_id, _, document in labels
+            ])
             self.db.executemany("INSERT OR REPLACE INTO labels_done VALUES (?, ?, ?)",
-                                [(set_id, len(items), now) for set_id, items in labels])
+                                [(set_id, len(items), now) for set_id, items, _ in labels])
             self.db.execute(
                 "UPDATE meta SET value=CAST(value AS INTEGER)+? WHERE key='api_tokens'", (billed,)
             )
@@ -157,7 +190,6 @@ def build(paths, config, embedder, snapshot_id, grouped, emit=print, max_seconds
     settings = config["bulk"]
     chunking = config["chunking"]
     index = BulkIndex(paths, config, embedder, snapshot_id)
-    state = read_json(Path(paths["workspace"]) / "download_state.json")
     started, status, error = time.perf_counter(), "in_progress", None
     done = index.done()
     total = sum(len(rows) for rows in grouped.values())
@@ -184,7 +216,7 @@ def build(paths, config, embedder, snapshot_id, grouped, emit=print, max_seconds
         if free < settings["min_free_gib"] * GIB:
             raise Paused("Free disk space fell below the configured reserve")
         index.add(pending_labels)
-        done.update(set_id for set_id, _ in pending_labels)
+        done.update(set_id for set_id, _, _ in pending_labels)
         emit(f"Indexed {len(done):,}/{total:,} label sets; "
              f"{index.api_tokens():,} embedding tokens billed so far", flush=True)
         pending_labels, pending_passages, batch_tokens = [], 0, 0
@@ -193,33 +225,13 @@ def build(paths, config, embedder, snapshot_id, grouped, emit=print, max_seconds
             raise Paused("Requested time limit reached; rerun to resume")
 
     try:
-        for source, rows in grouped.items():
-            wanted = {row["ordinal"]: row for row in rows if row["set_id"] not in done}
-            if not wanted:
-                continue
-            body_sha256 = state[source]["sha256"]
-            emit(f"Reading {source}: {len(wanted):,} label sets to index", flush=True)
-            source_path = Path(paths["workspace"]) / "downloads" / source
-            for ordinal, record in enumerate(iter_results(source_path), 1):
-                row = wanted.pop(ordinal, None)
-                if row is None:
-                    continue
-                if digest(record) != row["source_hash"] or record.get("set_id") != row["set_id"]:
-                    raise ValueError(f"Selected record identity changed: {row['set_id']}")
-                document = normalize_record(
-                    {"record": record, "kind": "fda_full", "provenance": {"body_sha256": body_sha256}},
-                    snapshot_id,
-                )
-                chunks = chunk_documents([document], **chunking)
-                pending_labels.append((row["set_id"], chunks))
-                pending_passages += len(chunks)
-                batch_tokens += sum(token_count(c.embedding_text, chunking["encoding"]) for c in chunks)
-                if pending_passages >= settings["build_batch_passages"]:
-                    flush()
-                if not wanted:
-                    break
-            if wanted:
-                raise ValueError(f"{len(wanted)} selected records were not found in {source}")
+        for row, document in iter_documents(paths["workspace"], grouped, snapshot_id, skip=done):
+            chunks = chunk_documents([document], **chunking)
+            pending_labels.append((row["set_id"], chunks, document))
+            pending_passages += len(chunks)
+            batch_tokens += sum(token_count(c.embedding_text, chunking["encoding"]) for c in chunks)
+            if pending_passages >= settings["build_batch_passages"]:
+                flush()
         flush()
         counts = index.counts()
         if counts["labels"] < total:
@@ -244,5 +256,37 @@ def build_fts(paths):
     db = sqlite3.connect(paths["keyword_db"])
     try:
         return ensure_fts(db)
+    finally:
+        db.close()
+
+
+def backfill_documents(paths, grouped, snapshot_id, emit=print):
+    """Store normalized documents for indexed labels that lack them (offline, no embeddings).
+
+    Builds made before documents were stored need this once; the answer writer reads
+    full section text from these rows.
+    """
+    db = sqlite3.connect(paths["keyword_db"])
+    try:
+        db.execute("""CREATE TABLE IF NOT EXISTS documents (
+            document_id TEXT PRIMARY KEY, set_id TEXT NOT NULL, document TEXT NOT NULL) WITHOUT ROWID""")
+        done = {row[0] for row in db.execute("SELECT set_id FROM labels_done")}
+        have = {row[0] for row in db.execute("SELECT DISTINCT set_id FROM documents")}
+        missing = done - have
+        selected = {source: [row for row in rows if row["set_id"] in missing]
+                    for source, rows in grouped.items()}
+        added = 0
+        for row, document in iter_documents(paths["workspace"], selected, snapshot_id):
+            indexed = {r[0] for r in db.execute(
+                "SELECT DISTINCT json_extract(chunk, '$.document_id') FROM passages WHERE set_id=?",
+                (row["set_id"],))}
+            if indexed != {document["document_id"]}:
+                raise ValueError(f"Document does not match its indexed passages: {row['set_id']}")
+            with db:
+                db.execute("INSERT OR REPLACE INTO documents VALUES (?, ?, ?)",
+                           (document["document_id"], row["set_id"], json.dumps(document)))
+            added += 1
+        emit(f"Stored {added:,} documents; {len(missing) - added:,} indexed labels not in this selection")
+        return added
     finally:
         db.close()

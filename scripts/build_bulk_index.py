@@ -14,17 +14,8 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from src.embeddings.embedder import OpenAIEmbedder  # noqa: E402
-from src.indexing.bulk_build import build, build_fts, select_labels  # noqa: E402
+from src.indexing.bulk_build import backfill_documents, build, build_fts, select_labels  # noqa: E402
 from src.utils.config import bulk_paths, load_production_config  # noqa: E402
-
-
-def index_paths(paths, folder):
-    """Place every index file under a different folder of the workspace."""
-    if folder is None:
-        return paths
-    root = paths["workspace"] / folder
-    return {**paths, "chroma_dir": root / "chroma", "keyword_db": root / "keyword.sqlite3",
-            "embedding_cache": root / "embeddings.sqlite3", "build_state": root / "build_state.json"}
 
 
 def main():
@@ -39,16 +30,24 @@ def main():
     parser.add_argument("--max-minutes", type=float, help="Pause cleanly after this many minutes")
     parser.add_argument("--fts-only", action="store_true",
                         help="Offline: only (re)build the keyword index of an existing build")
+    parser.add_argument("--documents-only", action="store_true",
+                        help="Offline: store full label documents for an existing build (for answers)")
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
     config = load_production_config(args.config)
-    paths = index_paths(bulk_paths(config), args.index_dir)
+    paths = bulk_paths(config, args.index_dir)
     if args.fts_only:
         if not paths["keyword_db"].is_file():
             parser.error(f"No passage database at {paths['keyword_db']}")
         rebuilt = build_fts(paths)
         print("Keyword index rebuilt" if rebuilt else "Keyword index already up to date")
+        return
+    if args.documents_only:
+        if not paths["keyword_db"].is_file():
+            parser.error(f"No passage database at {paths['keyword_db']}")
+        snapshot_id, grouped = select_labels(paths["workspace"])
+        backfill_documents(paths, grouped, snapshot_id)
         return
     snapshot_id, grouped = select_labels(paths["workspace"], sample=args.sample, limit=args.limit)
     labels = sum(len(rows) for rows in grouped.values())

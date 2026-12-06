@@ -53,6 +53,7 @@ class SearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str = Field(strict=True, min_length=1, max_length=2000)
     k: int = Field(default=5, strict=True, ge=1, le=20)
+    rerank: bool = Field(default=False, strict=True)
 
     @field_validator("query")
     @classmethod

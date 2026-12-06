@@ -1,5 +1,8 @@
 {
-  "api": {"method": "hybrid", "rerank_optional": true, "rerank_candidates": 30},
+  "api": {
+    "method": "hybrid", "rerank_optional": true, "rerank_candidates": 30,
+    "threshold_method": "hybrid_normalized", "min_score": 0.0, "rerank_min_score": 0.5
+  },
   "embedding": {"batch_size": 256},
   "bulk": {
     "workspace": null,

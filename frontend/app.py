@@ -262,6 +262,11 @@ def search_screen(user: dict) -> None:
         audience = audience_column.selectbox("Wording", ["Patient", "Clinician"])
         count, action = st.columns([1, 2], vertical_alignment="bottom")
         k = count.number_input("Number of results", min_value=1, max_value=20, value=5, step=1)
+        rerank = st.checkbox(
+            "Rerank results (slower, more precise)",
+            value=False,
+            help="Rescores the top passages with a cross-encoder. Takes a few seconds longer.",
+        )
         with action:
             submitted = st.form_submit_button("Search FDA labels", type="primary", width="stretch")
     if submitted:
@@ -283,6 +288,7 @@ def search_screen(user: dict) -> None:
                     {
                         "query": question.strip(),
                         "k": int(k),
+                        "rerank": bool(rerank),
                         **({"audience": audience.lower()} if write_answer else {}),
                     },
                     on_error=lambda: status.update(

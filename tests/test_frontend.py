@@ -17,7 +17,7 @@ APP = Path(__file__).resolve().parents[1] / "frontend/app.py"
 ACCOUNT = {"email": "reviewer@example.com", "password": "test-password-123"}
 
 
-def search_response(query, k):
+def search_response(query, k, rerank=False):
     missing = query == "unknown drug"
     return {
         "query": query,
@@ -119,7 +119,7 @@ def test_signup_login_search_and_logout(ui, auth_service):
     app.text_area[0].set_value("metformin contraindications")
     app.number_input[0].set_value(2)
     click(app, "Search FDA labels")
-    service.search.assert_called_once_with("metformin contraindications", 2)
+    service.search.assert_called_once_with("metformin contraindications", 2, rerank=False)
     assert any("cross_encoder_score: 7.250" in element.value for element in app.caption)
     assert any("Engineering FDA excerpt" in element.value for element in app.text)
     assert app.get("link_button")
@@ -201,7 +201,7 @@ def test_ranked_passages_summary_and_source_details_persist_without_searching_ag
     elapsed = app.session_state["search_seconds"]
     app.run()
     assert app.session_state["search_seconds"] == elapsed
-    service.search.assert_called_once_with("metformin contraindications", 5)
+    service.search.assert_called_once_with("metformin contraindications", 5, rerank=False)
     assert not app.exception
 
 

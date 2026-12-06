@@ -225,7 +225,7 @@ class AnswerService:
         return json.dumps({"question": query, "audience": audience, "evidence": sources}, ensure_ascii=False)
 
     @traced("answer")
-    def answer(self, query, k=5, audience="patient"):
+    def answer(self, query, k=5, audience="patient", rerank=False):
         """Retrieve evidence and return a checked answer or an explicit fallback status.
 
         Use patient or clinician wording while retaining the search results and
@@ -236,7 +236,7 @@ class AnswerService:
         """
         if audience not in {"patient", "clinician"}:
             raise ValueError("Unsupported audience")
-        search = self.search_service.search(query, k)
+        search = self.search_service.search(query, k, rerank=rerank)
         result = {
             **search, "answer": None, "statements": [], "citations": [], "audience": audience,
             "answer_model": self.settings.model, "answer_status": "insufficient_evidence",

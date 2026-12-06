@@ -71,7 +71,7 @@ def test_answer_expands_exact_saved_context_and_keeps_citations(answer_search):
     assert source["text"] == section and source["end"] == len(section)
     assert not source["context_partial"]
     assert len(source["text"]) > len(result["results"][0]["text"])
-    answer_search.search.assert_called_once_with("original question with NOT and 2.5 mg/kg", 3)
+    answer_search.search.assert_called_once_with("original question with NOT and 2.5 mg/kg", 3, rerank=False)
     payload, settings, ids = writer.write.call_args.args
     assert ids == ["S1"] and json.loads(payload)["audience"] == "clinician"
     assert token_count(INSTRUCTIONS) + token_count(payload) <= settings.max_context_tokens

@@ -3,7 +3,10 @@
 import json
 import os
 import sqlite3
+from collections import OrderedDict
+from collections.abc import Mapping
 from pathlib import Path
+from threading import RLock
 
 import numpy as np
 
@@ -117,4 +120,56 @@ class BulkVectorStore:
 
     def close(self):
         """Close the passage database."""
+        self.db.close()
+
+
+class LazyDocuments(Mapping):
+    """Read-only {document_id: normalized document} backed by the bulk passage database.
+
+    The answer writer needs full section text, but 41k labels don't belong in memory, so
+    documents load on demand with a small LRU cache. Uses its own thread-safe connection.
+    """
+
+    def __init__(self, keyword_db, cache_size=256):
+        """Open a separate read-only connection to keyword.sqlite3."""
+        self.db = sqlite3.connect(Path(keyword_db).as_uri() + "?mode=ro", uri=True, check_same_thread=False)
+        self.cache, self.cache_size, self.lock = OrderedDict(), cache_size, RLock()
+
+    def __getitem__(self, document_id):
+        """Return one normalized document or raise KeyError."""
+        with self.lock:
+            if document_id in self.cache:
+                self.cache.move_to_end(document_id)
+                return self.cache[document_id]
+            row = self.db.execute(
+                "SELECT document FROM documents WHERE document_id=?", (document_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(document_id)
+            document = json.loads(row[0])
+            self.cache[document_id] = document
+            if len(self.cache) > self.cache_size:
+                self.cache.popitem(last=False)
+            return document
+
+    def __contains__(self, document_id):
+        """Check existence without loading the document."""
+        with self.lock:
+            return self.db.execute(
+                "SELECT 1 FROM documents WHERE document_id=?", (document_id,)
+            ).fetchone() is not None
+
+    def __iter__(self):
+        """Iterate document ids (loads ids only)."""
+        with self.lock:
+            ids = [row[0] for row in self.db.execute("SELECT document_id FROM documents")]
+        return iter(ids)
+
+    def __len__(self):
+        """Return the number of stored documents."""
+        with self.lock:
+            return self.db.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+
+    def close(self):
+        """Close the connection."""
         self.db.close()

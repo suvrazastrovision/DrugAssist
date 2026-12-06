@@ -14,7 +14,6 @@ import time
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from scripts.build_bulk_index import index_paths  # noqa: E402
 from src.embeddings.embedder import OpenAIEmbedder  # noqa: E402
 from src.evaluation.bulk_benchmark import fixed_queries, folder_bytes, percentile  # noqa: E402
 from src.ingestion.bulk_analysis import peak_rss_bytes  # noqa: E402
@@ -36,7 +35,7 @@ def main():
     parser.add_argument("--no-parse", action="store_true", help="Search without drug/section filters")
     args = parser.parse_args()
     config = load_production_config()
-    paths = index_paths(bulk_paths(config), args.index_dir)
+    paths = bulk_paths(config, args.index_dir)
     state = read_json(paths["build_state"])
     if state["status"] != "complete":
         parser.error("Build this index completely before benchmarking it")

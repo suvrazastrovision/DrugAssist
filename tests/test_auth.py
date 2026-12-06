@@ -21,7 +21,7 @@ def auth_client(auth_service):
         "indexed_documents": 1,
         "indexed_chunks": 2,
     }
-    search.search.side_effect = lambda query, k: {
+    search.search.side_effect = lambda query, k, rerank=False: {
         "query": query,
         "parsed": {"drug": None, "condition": None, "information_type": None},
         "no_match": True,
@@ -110,7 +110,7 @@ def test_authenticated_no_match_and_public_health(auth_client):
     response = client.post("/search", json={"query": "unlistedcompound"}, headers=headers)
     assert response.status_code == 200 and response.json()["no_match"]
     assert response.headers["cache-control"] == "no-store"
-    factory.return_value.search.assert_called_once_with("unlistedcompound", 5)
+    factory.return_value.search.assert_called_once_with("unlistedcompound", 5, rerank=False)
 
 
 @pytest.mark.parametrize(

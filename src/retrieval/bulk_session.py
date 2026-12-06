@@ -95,15 +95,21 @@ class BulkSearchSession:
         if not 1 <= k <= 100:
             raise ValueError("Choose k between 1 and 100")
         method = method or ("hybrid_rerank" if rerank else self.method)
+        begin = time.perf_counter()
+        filters = self.parser.filters(self.parser.parse(question)) if self.parser else {}
+        rows = self.retrieve(question, k, filters, method)
+        return {"method": method, "filters": filters, "results": rows,
+                "latency_ms": (time.perf_counter() - begin) * 1000}
+
+    def retrieve(self, question, k, filters, method):
+        """Run one retrieval method with already-parsed filters.
+
+        Like SearchSession, filters are never relaxed when nothing matches.
+        """
         if method not in METHODS:
             raise ValueError("Unknown bulk retrieval method")
         retriever = self.reranker() if method == "hybrid_rerank" else self.retrievers[method]
-        begin = time.perf_counter()
-        filters = self.parser.filters(self.parser.parse(question)) if self.parser else {}
-        # Like SearchSession, filters are never relaxed when nothing matches.
-        rows = retriever.search(question, k, filters)
-        return {"method": method, "filters": filters, "results": rows,
-                "latency_ms": (time.perf_counter() - begin) * 1000}
+        return retriever.search(question, k, filters)
 
     def close(self):
         """Close the passage database."""

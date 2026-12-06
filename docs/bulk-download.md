@@ -181,3 +181,19 @@ in that drug's labels. Re-measure all latencies on the server after the full bui
 
 Projections are saved in `analysis/benchmark_extrapolation.json`, and each sample's report
 is in `bench-*/benchmark_report.json`.
+
+## Serving the full corpus
+
+The API and app use the full corpus when `DRUGASSIST_CORPUS=bulk` is set. Without it, they
+run the 60-drug index as before. Hybrid search is the default, and the app's
+**Rerank results** checkbox (`"rerank": true` in `/search` and `/answer`) turns on the
+cross-encoder for that question. The answer writer reads full label text from the
+`documents` table, which is filled during the build; for older builds, run `--documents-only`.
+
+```powershell
+uv run python scripts/build_bulk_index.py --documents-only --index-dir bench-10k   # older builds only
+$env:DRUGASSIST_CORPUS = 'bulk'; $env:DRUGASSIST_BULK_INDEX_DIR = 'bench-10k'      # omit to use the full index
+uv run uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+```
+
+Server setup is in [oracle-setup.md](oracle-setup.md).
