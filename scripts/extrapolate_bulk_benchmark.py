@@ -48,11 +48,10 @@ def main():
         "disk_gib": {k: project(lambda r, k=k: r["disk_mib"][k]) * GIB_PER_MIB
                      for k in ("chroma_dir", "keyword_db", "embedding_cache")},
         "ram_gib": {
-            "vector_index": project(lambda r: r["peak_rss_mib"]["after_vector_index"]) * GIB_PER_MIB,
-            "bm25_in_memory_extra": project(
-                lambda r: r["peak_rss_mib"]["after_bm25"] - r["peak_rss_mib"]["after_vector_index"]
+            "vector_and_keyword_index": project(
+                lambda r: r["peak_rss_mib"]["after_vector_and_keyword_index"]
             ) * GIB_PER_MIB,
-            "peak_with_everything": project(lambda r: r["peak_rss_mib"]["peak"]) * GIB_PER_MIB,
+            "peak_with_reranker": project(lambda r: r["peak_rss_mib"]["peak"]) * GIB_PER_MIB,
         },
         "raw_vectors_gib_from_sizing": sizing["raw_float32_vector_bytes"] / 1024**3,
         "unique_embedding_tokens_from_sizing": sizing["unique_embedding_input_tokens"],
@@ -63,7 +62,7 @@ def main():
     projected["embedding_cost_usd"] = sizing["unique_embedding_input_tokens"] * unit
     projected["embedding_cost_usd_linear_upper_bound"] = projected["embedding_tokens_billed"] * unit
     projected["disk_gib"]["total"] = sum(projected["disk_gib"].values())
-    serving = projected["ram_gib"]["vector_index"]
+    serving = projected["ram_gib"]["peak_with_reranker"]
     result = {
         "created_at": utcnow(), "inputs": args.index_dir, "usd_per_million": args.usd_per_million,
         "samples": [{"index_dir": d, "passages": r["passages"], "methods": r["methods"],
@@ -74,7 +73,7 @@ def main():
         "caveats": [
             "Linear fit from small samples; HNSW and process overhead may not scale linearly.",
             "Latency is per-sample; search latency at 2M passages must be re-measured on the server.",
-            "BM25 in memory is replaced by SQLite FTS5 in M4 and excluded from the serving estimate.",
+            "Keyword search is SQLite FTS5 on disk; the OS page cache will use spare RAM for it.",
         ],
     }
     write_json(base["workspace"] / "analysis/benchmark_extrapolation.json", result)
@@ -85,8 +84,8 @@ def main():
           f"(linear upper bound ${projected['embedding_cost_usd_linear_upper_bound']:.2f})")
     print(f"  disk            {disk['total']:.1f} GiB (chroma {disk['chroma_dir']:.1f}, "
           f"passages {disk['keyword_db']:.1f}, cache {disk['embedding_cache']:.1f})")
-    print(f"  RAM vectors     {ram['vector_index']:.1f} GiB; "
-          f"BM25 extra {ram['bm25_in_memory_extra']:.1f} GiB")
+    print(f"  RAM search      {ram['vector_and_keyword_index']:.1f} GiB; "
+          f"with reranker loaded {ram['peak_with_reranker']:.1f} GiB")
     print(f"  24 GB server    {result['server_24gb_verdict']}")
 
 

@@ -16,6 +16,7 @@ from pathlib import Path
 from src.ingestion.bulk_analysis import Paused, iter_results, peak_rss_bytes
 from src.preprocessing.chunking import chunk_documents, token_count
 from src.preprocessing.normalization import normalize_record
+from src.retrieval.fts import ensure_fts
 from src.utils.config import digest, read_json, utcnow, write_json
 
 GIB = 1024**3
@@ -225,6 +226,8 @@ def build(paths, config, embedder, snapshot_id, grouped, emit=print, max_seconds
             raise RuntimeError("Some selected label sets were not indexed")
         if not (counts["passages"] == counts["stored_passages"] == counts["vectors"]):
             raise RuntimeError(f"Passage/vector count mismatch: {counts}")
+        emit("Building keyword (FTS5) index", flush=True)
+        ensure_fts(index.db)
         status = "complete"
     except (KeyboardInterrupt, Paused) as exc:
         status, error = "paused", str(exc) or "Interrupted by user"
@@ -234,3 +237,12 @@ def build(paths, config, embedder, snapshot_id, grouped, emit=print, max_seconds
         result = report()
         index.close()
     return result
+
+
+def build_fts(paths):
+    """Create or refresh only the keyword index of an existing build (no embeddings)."""
+    db = sqlite3.connect(paths["keyword_db"])
+    try:
+        return ensure_fts(db)
+    finally:
+        db.close()

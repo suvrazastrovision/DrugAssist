@@ -17,8 +17,14 @@ def test_merge_is_recursive_and_does_not_mutate():
 
 def test_production_keeps_default_embedding_and_chunking():
     default, production = load_config(), load_production_config()
-    assert production["embedding"] == default["embedding"]
+    # Only the request batch size may differ: it is not part of the embedding fingerprint,
+    # so vectors and caches stay compatible with the 60-drug index.
+    same = {k: v for k, v in production["embedding"].items() if k != "batch_size"}
+    assert same == {k: v for k, v in default["embedding"].items() if k != "batch_size"}
     assert production["embedding"]["dimensions"] == 1536
+    assert production["embedding"]["batch_size"] <= 2048
+    assert production["api"]["method"] == "hybrid" and production["api"]["rerank_optional"]
+    assert production["reranker"] == default["reranker"]
     assert production["chunking"] == default["chunking"]
     assert production["bulk"]["max_embedding_tokens"] > 0
     assert "bulk" not in default

@@ -112,9 +112,13 @@ class QueryParser:
             for alias in aliases:
                 self.drug_documents.setdefault(alias, set()).add(doc["document_id"])
 
+    def drug_terms(self, query):
+        """Return the aliases to look for in a query; subclasses may narrow this."""
+        return self.drug_documents
+
     def parse(self, query):
         """Extract unambiguous literal mentions without rewriting the question."""
-        drugs = _literal_matches(query, self.drug_documents)
+        drugs = _literal_matches(query, self.drug_terms(query))
         intent_text = query
         for alias in sorted(drugs, key=len, reverse=True):
             intent_text = re.sub(
@@ -136,7 +140,7 @@ class QueryParser:
 
     def recognizes_drug(self, query):
         """Return whether the query contains a known source-backed drug alias."""
-        return bool(_literal_matches(query, self.drug_documents))
+        return bool(_literal_matches(query, self.drug_terms(query)))
 
     def filters(self, parsed):
         """Build document and section filters from an unambiguous parsed query."""

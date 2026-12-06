@@ -148,5 +148,36 @@ embedding inputs.
 4. Treat these figures as projections from small samples. Re-measure on the server after
    the full build.
 
+## Scale changes and re-benchmark (M4, 2026-12-06)
+
+| Change | Where |
+|---|---|
+| Keyword search uses SQLite FTS5 on disk instead of in-memory BM25. The index is built at the end of every build, or with `--fts-only` (offline, no cost). | `src/retrieval/fts.py` |
+| Search session: hybrid (dense + FTS5) is the default, and the cross-encoder loads only when reranking is requested (`rerank=True`). | `src/retrieval/bulk_session.py`, `config/production.json` (`api`) |
+| Drug names map to label sets for all ~41k labels. The existing `QueryParser` is reused, with aliases checked only when their first word is in the question. | `BulkQueryParser` |
+| Filtering by drug no longer gets slower as the corpus grows. Dense search scores the label's vectors exactly when 5,000 passages or fewer remain, and FTS5 starts from the label's rows. | `src/indexing/bulk_store.py`, `src/retrieval/fts.py` |
+| Embedding requests carry 256 inputs instead of 32. Batch size isn't part of the embedding fingerprint, so caches stay valid. | `config/production.json` (`embedding`) |
+
+These were re-run on the same 100 questions, with drug and section filters on as in
+production. Embeddings came from the cache, so no API cost.
+
+| Sample | Dense p50 / p95 | FTS5 p50 / p95 | **Hybrid (default)** p50 / p95 | Hybrid + rerank p50 / p95 | Label + section hit@5 |
+|---|---:|---:|---:|---:|---:|
+| 2k | 7 / 16 ms | 3 / 8 ms | **8 / 21 ms** | 0.7 / 4.8 s | 100% for all methods |
+| 10k | 9 / 16 ms | 5 / 15 ms | **13 / 30 ms** | 1.1 / 5.6 s | 99–100% |
+
+At 10k, the search process peaks at 163 MiB without the reranker and 905 MiB with it.
+Opening the index takes 3.5 s; loading the reranker takes 11 s more, on first use only.
+
+**Updated projection for 2.02M passages:**
+- **RAM:** about 13.4 GiB for search, or 14.1 GiB with the reranker loaded. **This fits a
+  24 GB server.**
+- **Disk:** about 37 GiB.
+- **Embedding cost:** about $4.32.
+
+The 40 h build estimate assumed batches of 32; batches of 256 should be much faster but
+haven't been measured. Keyword search filtered to one drug costs about 0.35 ms per passage
+in that drug's labels. Re-measure all latencies on the server after the full build.
+
 Projections are saved in `analysis/benchmark_extrapolation.json`, and each sample's report
 is in `bench-*/benchmark_report.json`.

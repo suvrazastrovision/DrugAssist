@@ -87,3 +87,15 @@ def test_percentile_and_extrapolation():
         linear_fit([(1, 1)])
     with pytest.raises(ValueError):
         linear_fit([(1, 1), (1, 2)])
+
+
+def test_exact_filtered_search_matches_hnsw_filtered_search(built):
+    store, records, _ = built
+    filters = {"set_id": [records[0]["set_id"], records[2]["set_id"]]}
+    exact = store.query("warnings test compound", 4, filters)
+    store.exact_max = 0
+    approximate = store.query("warnings test compound", 4, filters)
+    assert {c.set_id for c, _ in exact} <= set(filters["set_id"])
+    assert sorted(round(s, 4) for _, s in exact) == sorted(round(s, 4) for _, s in approximate)
+    assert [s for _, s in exact] == sorted((s for _, s in exact), reverse=True)
+    assert store.query("warnings", 3, {"set_id": ["no-such-label"]}) == []

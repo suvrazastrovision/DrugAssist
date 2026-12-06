@@ -1,4 +1,6 @@
 {
+  "api": {"method": "hybrid", "rerank_optional": true, "rerank_candidates": 30},
+  "embedding": {"batch_size": 256},
   "bulk": {
     "workspace": null,
     "chroma_dir": "index/chroma",
@@ -7,6 +9,7 @@
     "build_state": "index/build_state.json",
     "build_batch_passages": 2048,
     "max_embedding_tokens": 250000000,
-    "min_free_gib": 20
+    "min_free_gib": 20,
+    "exact_search_max_passages": 5000
   }
 }

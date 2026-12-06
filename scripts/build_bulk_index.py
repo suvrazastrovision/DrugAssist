@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from src.embeddings.embedder import OpenAIEmbedder  # noqa: E402
-from src.indexing.bulk_build import build, select_labels  # noqa: E402
+from src.indexing.bulk_build import build, build_fts, select_labels  # noqa: E402
 from src.utils.config import bulk_paths, load_production_config  # noqa: E402
 
 
@@ -37,11 +37,19 @@ def main():
     parser.add_argument("--limit", type=int, help="Trial: index only the first N label sets")
     parser.add_argument("--index-dir", help="Index folder inside the workspace (default: index)")
     parser.add_argument("--max-minutes", type=float, help="Pause cleanly after this many minutes")
+    parser.add_argument("--fts-only", action="store_true",
+                        help="Offline: only (re)build the keyword index of an existing build")
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
     config = load_production_config(args.config)
     paths = index_paths(bulk_paths(config), args.index_dir)
+    if args.fts_only:
+        if not paths["keyword_db"].is_file():
+            parser.error(f"No passage database at {paths['keyword_db']}")
+        rebuilt = build_fts(paths)
+        print("Keyword index rebuilt" if rebuilt else "Keyword index already up to date")
+        return
     snapshot_id, grouped = select_labels(paths["workspace"], sample=args.sample, limit=args.limit)
     labels = sum(len(rows) for rows in grouped.values())
     passages = sum(row["passages"] for rows in grouped.values() for row in rows)
