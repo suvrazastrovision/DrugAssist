@@ -2,8 +2,8 @@
 
 ## Status
 
-Downloads and sizing completed on **2026-11-25**. The 60-drug app and retrieval
-settings remain unchanged. No bulk embeddings or new index have been created.
+Downloads and sizing completed on **2026-11-25**; sample benchmarks on **2026-12-06**. The 60-drug app and retrieval
+settings remain unchanged. Only benchmark-sample indexes exist; the full index is not built yet.
 
 | Result | Total |
 |---|---:|
@@ -88,12 +88,65 @@ and configuration. Use a separate workspace for a newer FDA release.
 Avoid baseline indexing, maintenance or embedding-cache updates during these
 stages; preservation checks compare those files.
 
-## Next step
+## Building and benchmarking the index
 
-Benchmark the prepared **2,076- and 10,070-passage samples** using the existing
-Chroma/BM25/fusion/reranker pipeline. Measure indexing and searching separately.
-Preparation makes no paid requests; review costs and set an embedding spending
-limit first.
+These commands are on the `fullcorpusfda` branch. Building makes paid embedding requests;
+set an OpenAI spending limit first.
 
-Storage scenarios are hypothetical; full-index RAM and latency remain
-unmeasured. The 335 MiB peak RAM describes the final analysis invocation.
+```powershell
+# Build a benchmark sample, or the full corpus without --sample. Resumable; rerun to continue.
+uv run python scripts/build_bulk_index.py --sample 2000 --index-dir bench-2k
+# Search benchmark in a fresh process (query embeddings cost < $0.01).
+uv run python scripts/benchmark_bulk_index.py --index-dir bench-2k
+# Project two or more benchmarked samples to the full corpus (offline).
+uv run python scripts/extrapolate_bulk_benchmark.py --index-dir bench-2k --index-dir bench-10k
+```
+
+## Benchmark results (2026-12-06, laptop)
+
+The laptop is an Intel i5-1335U with 16 GB RAM and no GPU. Embeddings use
+`text-embedding-3-small` at 1536 dimensions. Each sample was queried with 100 fixed
+questions such as *"What warnings are listed for pazopanib?"*, with k = 5.
+
+| Sample | Passages | Tokens billed | Dense p50 / p95 | BM25 p50 / p95 | Hybrid p50 / p95 | Hybrid + rerank p50 |
+|---|---:|---:|---:|---:|---:|---:|
+| 2k | 2,076 | 494,318 | 7 / 10 ms | 17 / 27 ms | 27 / 43 ms | 5.1 s |
+| 10k | 10,070 | 2,353,707 | 11 / 13 ms | 98 / 325 ms | 114 / 346 ms | 5.1 s |
+
+The quality proxy is how often the target label appears in the top 5. It was 100% for
+dense, hybrid and rerank, and 94–98% for BM25. Counting only hits that also come from the
+right section, the figures were 99–100% for dense, hybrid and rerank, and 41–73% for BM25.
+Each question names its drug, so this proxy is easy; the full-quality evaluation comes
+after the full build.
+
+Peak RAM of the search process at 10k passages: 202 MiB after the vector index, 297 MiB
+after BM25, 755 MiB after the reranker and 1,030 MiB overall.
+
+### Projection to 2,016,926 passages
+
+| Item | Projection |
+|---|---|
+| Vector index RAM | **≈ 13.4 GiB** (raw vectors 11.5 GiB) |
+| In-memory BM25 RAM | ≈ 19.7 GiB extra, so BM25 must not stay in memory |
+| Disk | ≈ 36 GiB: Chroma 13, passages 7.3, embedding cache ≤ 15.4 |
+| Embedding cost | **≈ $4.32**, from the 216M unique tokens in sizing; at most $9.38 by straight-line projection |
+| Build time | ≈ 40 h single-process at the 10k sample's rate |
+
+The 2k build's wall-clock time (5.1 h) was an outlier, probably a sleep or a stall, and
+is excluded. The cache estimate is an upper bound, since sizing found only 922k distinct
+embedding inputs.
+
+### Verdict: go for a 24 GB server, if four changes come first (M4)
+
+1. Replace in-memory BM25 with SQLite FTS5. BM25 latency and RAM grow linearly and would
+   reach seconds per query and about 20 GiB at full size.
+2. Make reranking cheaper. It takes about 5 s per query on CPU with 30 candidates, and that
+   cost doesn't depend on corpus size. Either lower the candidate count or make dense/hybrid
+   the default and reranking optional.
+3. Raise the embedding request batch size from 32. Build speed is limited by sequential API
+   requests, about 14 passages per second.
+4. Treat these figures as projections from small samples. Re-measure on the server after
+   the full build.
+
+Projections are saved in `analysis/benchmark_extrapolation.json`, and each sample's report
+is in `bench-*/benchmark_report.json`.
