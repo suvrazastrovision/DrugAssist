@@ -1,0 +1,11 @@
+{
+  "bulk": {
+    "workspace": null,
+    "chroma_dir": "index/chroma",
+    "keyword_db": "index/keyword.sqlite3",
+    "embedding_cache": "index/embeddings.sqlite3",
+    "build_state": "index/build_state.json",
+    "build_batch_passages": 2048,
+    "max_embedding_tokens": 250000000
+  }
+}

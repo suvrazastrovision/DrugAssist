@@ -43,3 +43,45 @@ def write_json(path, value):
 def load_config(path=None):
     """Load an explicit configuration file or the repository default."""
     return read_json(path or CODE_ROOT / "config/default.json")
+
+
+def merge_config(base, overlay):
+    """Return base with overlay applied recursively; overlay values win."""
+    merged = dict(base)
+    for key, value in overlay.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge_config(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def load_production_config(path=None, base=None):
+    """Load the default configuration with the full-corpus production overlay applied."""
+    overlay = read_json(path or CODE_ROOT / "config/production.json")
+    return merge_config(load_config(base), overlay)
+
+
+def default_bulk_workspace():
+    """Return the platform's default bulk workspace outside the repository."""
+    if os.name == "nt" and os.getenv("LOCALAPPDATA"):
+        return Path(os.environ["LOCALAPPDATA"]) / "DrugAssist/bulk"
+    data_home = os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share"
+    return Path(data_home) / "DrugAssist/bulk"
+
+
+def bulk_workspace(config):
+    """Resolve the bulk workspace from the environment, configuration or platform default."""
+    value = os.getenv("DRUGASSIST_BULK_WORKSPACE") or config["bulk"].get("workspace")
+    workspace = Path(value).expanduser() if value else default_bulk_workspace()
+    workspace = workspace.resolve()
+    if workspace.is_relative_to(CODE_ROOT) or "onedrive" in str(workspace).lower():
+        raise ValueError("Use a bulk workspace outside the repository and OneDrive")
+    return workspace
+
+
+def bulk_paths(config):
+    """Return absolute full-corpus index paths inside the bulk workspace."""
+    workspace = bulk_workspace(config)
+    names = ("chroma_dir", "keyword_db", "embedding_cache", "build_state")
+    return {"workspace": workspace, **{name: workspace / config["bulk"][name] for name in names}}
